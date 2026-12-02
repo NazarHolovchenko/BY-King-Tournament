@@ -1,0 +1,7 @@
+build/
+dist/
+installer_output/
+dmg_src/
+__pycache__/
+*.spec
+icon.icns

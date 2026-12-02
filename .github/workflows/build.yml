@@ -1,0 +1,90 @@
+name: Build BY King Tournament
+
+on:
+  workflow_dispatch:          # manual "Run workflow" button
+  push:
+    tags: ["v*"]              # pushing a tag like v1.0 also creates a Release
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Check icon
+        run: python prepare_icons.py
+      - name: Build exe
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "BY King Tournament" --icon icon.ico --add-data "logo.png;." --add-data "icon.ico;." --collect-all customtkinter by_king_tournament.py
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BYKingTournament-Windows
+          path: |
+            installer_output/BYKingTournament_Setup.exe
+            dist/BY King Tournament.exe
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest        # Apple Silicon (M1 and newer)
+            name: AppleSilicon
+          - runner: macos-15-intel      # Intel Macs
+            name: Intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Prepare icons
+        run: python prepare_icons.py --icns
+      - name: Build app
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+            --name "BY King Tournament" \
+            --icon icon.icns \
+            --add-data "logo.png:." \
+            --add-data "icon.ico:." \
+            --collect-all customtkinter \
+            by_king_tournament.py
+          codesign --force --deep --sign - "dist/BY King Tournament.app"
+      - name: Create dmg
+        run: |
+          mkdir dmg_src
+          cp -R "dist/BY King Tournament.app" dmg_src/
+          ln -s /Applications dmg_src/Applications
+          hdiutil create -volname "BY King Tournament" -srcfolder dmg_src -ov -format UDZO "BYKingTournament-macOS-${{ matrix.name }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BYKingTournament-macOS-${{ matrix.name }}
+          path: BYKingTournament-macOS-${{ matrix.name }}.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/BYKingTournament_Setup.exe
+            out/BYKingTournament-macOS-AppleSilicon.dmg
+            out/BYKingTournament-macOS-Intel.dmg
