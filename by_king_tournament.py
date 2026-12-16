@@ -265,7 +265,7 @@ class ByKingApp(ctk.CTk):
         self.apply_app_icon()
 
         self.setup_ui()
-        self.setup_window(self, fit=False, band_h=78)
+        self.setup_window(self, fit=False)
         self.update_controls()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(600, self.try_restore)
@@ -353,8 +353,15 @@ class ByKingApp(ctk.CTk):
             self._expand_img = ctk.CTkImage(light_image=img, dark_image=img, size=(18, 18))
         return self._expand_img
 
-    def setup_window(self, win, wf=0.95, hf=0.92, fit=True, band_h=64):
-        """Вікно відкривається розгорнутим; F11 або кнопка в куті — повноекранний режим, Esc — вихід."""
+    def add_fullscreen_btn(self, win, parent):
+        """Кнопка повного екрана — всередині шапки (parent), тому фон завжди збігається з нею."""
+        btn = ctk.CTkButton(parent, text="", image=self.expand_icon(), width=38, height=34, corner_radius=8,
+                            fg_color=NAVY_2, hover_color=PRIMARY, command=lambda: self.toggle_fullscreen(win))
+        btn.place(relx=1.0, x=-18, rely=0.5, anchor="e")
+        return btn
+
+    def setup_window(self, win, wf=0.95, hf=0.92, fit=True):
+        """Вікно відкривається розгорнутим; F11 або кнопка в шапці — повноекранний режим, Esc — вихід."""
         if fit:
             self.fit_window(win, wf, hf)
         try:
@@ -364,11 +371,7 @@ class ByKingApp(ctk.CTk):
         self.apply_icon(win)
         win.bind("<F11>", lambda e: self.toggle_fullscreen(win))
         win.bind("<Escape>", lambda e: self.toggle_fullscreen(win, False))
-        btn = ctk.CTkButton(win, text="", image=self.expand_icon(), width=38, height=34, corner_radius=8,
-                            fg_color=NAVY_2, hover_color=PRIMARY, bg_color=NAVY,
-                            command=lambda: self.toggle_fullscreen(win))
-        btn.place(relx=1.0, x=-18, y=(band_h - 34) // 2, anchor="ne")
-        win.after(300, lambda: (self.maximize_window(win), window_alive(btn) and btn.lift()))
+        win.after(300, lambda: self.maximize_window(win))
 
     def make_modal(self, win, parent=None):
         self.apply_icon(win)
@@ -381,6 +384,7 @@ class ByKingApp(ctk.CTk):
         band.pack(fill="x")
         band.pack_propagate(False)
         ctk.CTkLabel(band, text=text, font=F(20, True), text_color="white").pack(side="left", padx=28)
+        self.add_fullscreen_btn(win, band)
         return band
 
     # ------------------------------------------------------------------
@@ -508,6 +512,7 @@ class ByKingApp(ctk.CTk):
         self.status_label = ctk.CTkLabel(header, text="", font=F(13, True), text_color="white", fg_color=NAVY_2,
                                          corner_radius=15, width=240, height=32)
         self.status_label.pack(side="right", padx=(0, 76))
+        self.add_fullscreen_btn(self, header)
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=22, pady=18)
@@ -1687,69 +1692,103 @@ class ByKingApp(ctk.CTk):
             return
 
         standings = self.get_final_standings()
+        by_place = {pl: p for pl, p, _ in standings if pl <= 3}
+        rest = [(pl, p) for pl, p, _ in standings if pl > 3]
+        medals = {1: "#C9A227", 2: "#9AA5B1", 3: "#B87333"}
+        tops = {1: "#E0C25A", 2: "#BCC5CF", 3: "#D39A63"}
+        date_txt = datetime.date.today().strftime("%d.%m.%Y")
 
         win = ctk.CTkToplevel(self)
         win.title("Фінальні результати")
         self.setup_window(win, 0.95, 0.92)
         win.configure(fg_color=BG)
         win.transient(self)
-        self.title_band(win, "Фінальні результати")
-
-        bottom = ctk.CTkFrame(win, fg_color="transparent")
-        bottom.pack(side="bottom", fill="x", pady=14)
-        self.make_btn(bottom, "Закрити", "primary", win.destroy, height=44, width=200).pack()
+        band = self.title_band(win, "Фінальні результати")
+        ctk.CTkButton(band, text="Закрити", width=96, height=34, corner_radius=8, fg_color=NAVY_2, hover_color=PRIMARY,
+                      text_color="white", font=F(13, True), command=win.destroy).place(relx=1.0, x=-70, rely=0.5, anchor="e")
 
         sf = self.make_scroll_frame(win, fg_color="transparent")
-        sf.pack(fill="both", expand=True, padx=30, pady=(8, 0))
+        sf.pack(fill="both", expand=True, padx=24, pady=(6, 10))
 
-        total = int(win.winfo_screenwidth() / self._scale(win) * 0.95) - 140
-        content_w = max(720, min(1180, total))
+        scale = self._scale(win)
+        st = {"size": None, "job": None}
 
-        ctk.CTkLabel(sf, text="ПІДСУМКИ ТУРНІРУ", font=F(12, True), text_color=MUTED).pack(pady=(24, 0))
-        ctk.CTkLabel(sf, text=f"BY King Chess Club  ·  {datetime.date.today().strftime('%d.%m.%Y')}",
-                     font=F(13), text_color=MUTED).pack(pady=(2, 4))
-        ctk.CTkFrame(sf, fg_color=ACCENT, height=3, width=90, corner_radius=0).pack(pady=(6, 26))
+        def render():
+            st["job"] = None
+            if not window_alive(win):
+                return
+            ww = max(640.0, win.winfo_width() / scale)
+            wh = max(520.0, win.winfo_height() / scale)
+            key = (int(ww) // 24, int(wh) // 24)
+            if key == st["size"]:
+                return
+            st["size"] = key
+            for ch in sf.winfo_children():
+                ch.destroy()
 
-        # --- подіум: 2 · 1 · 3 ---
-        podium = ctk.CTkFrame(sf, fg_color="transparent")
-        podium.pack(pady=(0, 30))
-        w1, w2 = int(content_w * 0.38), int(content_w * 0.29)
-        medals = {1: "#B8901A", 2: "#8794A3", 3: "#A8622A"}
-        spec = {1: (w1, 260, 40, 58), 2: (w2, 218, 30, 48), 3: (w2, 196, 26, 44)}   # ширина, висота, шрифт імені, бейдж
-        by_place = {place: p for place, p, _ in standings if place <= 3}
+            content_w = int(max(560, min(1180, ww - 120)))
+            k = max(0.62, min(1.0, (wh - 64 - 80) / 760))     # висота вікна -> масштаб подіуму
+            colw = content_w // 3
 
-        for col, place in enumerate((2, 1, 3)):
-            p = by_place.get(place)
-            if p is None:
-                continue
-            w, h, name_px, badge = spec[place]
-            card = ctk.CTkFrame(podium, fg_color=CARD, corner_radius=14, border_width=2, border_color=medals[place], width=w, height=h)
-            card.grid(row=0, column=col, sticky="s", padx=9)
-            card.pack_propagate(False)
-            ctk.CTkLabel(card, text=str(place), width=badge, height=badge, corner_radius=badge // 2, fg_color=medals[place],
-                         text_color="white", font=F(int(badge * 0.5), True)).pack(pady=(26, 10))
-            avail = w - 48
-            px = self.fit_font_px(p.name, avail, name_px)
-            ctk.CTkLabel(card, text=p.name, font=F(px, True), text_color=NAVY, wraplength=avail, justify="center").pack(
-                expand=True, fill="x", padx=24, pady=(0, 14))
+            ctk.CTkLabel(sf, text="ПІДСУМКИ ТУРНІРУ", font=F(12, True), text_color=MUTED).pack(pady=(14, 0))
+            ctk.CTkLabel(sf, text=f"BY King Chess Club  ·  {date_txt}", font=F(13), text_color=MUTED).pack(pady=(2, 18))
 
-        # --- решта учасників ---
-        rest = [(pl, p) for pl, p, _ in standings if pl > 3]
-        if rest:
-            ctk.CTkLabel(sf, text="ІНШІ УЧАСНИКИ", font=F(12, True), text_color=MUTED).pack(pady=(0, 8))
-            lw = min(820, content_w)
-            lst = ctk.CTkFrame(sf, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
-            lst.pack(pady=(0, 28))
-            for i, (place, p) in enumerate(rest):
-                row = ctk.CTkFrame(lst, fg_color="#F4F6F9" if i % 2 == 0 else "transparent", corner_radius=8, width=lw - 24, height=50)
-                row.pack(padx=12, pady=(12 if i == 0 else 2, 12 if i == len(rest) - 1 else 2))
-                row.pack_propagate(False)
-                inner = ctk.CTkFrame(row, fg_color="transparent")
-                inner.place(relx=0.5, rely=0.5, anchor="center")
-                ctk.CTkLabel(inner, text=str(place), width=34, height=34, corner_radius=17, fg_color=SOFT, text_color=NAVY,
-                             font=F(14, True)).pack(side="left", padx=(0, 14))
-                px = self.fit_font_px(p.name, lw - 24 - 110, 22, 13)
-                ctk.CTkLabel(inner, text=p.name, font=F(px, True), text_color=TEXT).pack(side="left")
+            # --- п'єдестал: усі блоки стоять на одній лінії, цифри — внизу блоків на одному рівні ---
+            heights = {1: int(210 * k), 2: int(156 * k), 3: int(112 * k)}
+            name_px = {1: int(40 * max(k, 0.8)), 2: int(30 * max(k, 0.8)), 3: int(26 * max(k, 0.8))}
+            num_px = {1: 54, 2: 46, 3: 40}
+            podium = ctk.CTkFrame(sf, fg_color="transparent")
+            podium.pack()
+            for col, place in enumerate((2, 1, 3)):
+                p = by_place.get(place)
+                if p is None:
+                    continue
+                column = ctk.CTkFrame(podium, fg_color="transparent")
+                column.grid(row=0, column=col, sticky="s", padx=3)
+
+                block = ctk.CTkFrame(column, fg_color=medals[place], corner_radius=0, width=colw, height=heights[place])
+                block.pack(side="bottom")
+                block.pack_propagate(False)
+                ctk.CTkFrame(block, fg_color=tops[place], height=6, corner_radius=0).place(relx=0, rely=0, relwidth=1)
+                ctk.CTkLabel(block, text=str(place), font=F(num_px[place], True), text_color="white").place(
+                    relx=0.5, rely=1.0, anchor="s", y=-12)
+
+                name_area = ctk.CTkFrame(column, fg_color="transparent", width=colw, height=104)
+                name_area.pack(side="bottom")
+                name_area.pack_propagate(False)
+                avail = colw - 24
+                px = self.fit_font_px(p.name, avail, name_px[place])
+                ctk.CTkLabel(name_area, text=p.name, font=F(px, True), text_color=NAVY, wraplength=avail,
+                             justify="center").place(relx=0.5, rely=1.0, anchor="s", y=-12)
+
+            ctk.CTkFrame(sf, fg_color=NAVY, height=4, width=colw * 3 + 18, corner_radius=0).pack(pady=(0, 30))
+
+            # --- решта: номери в окремій колонці на одному рівні, імена по центру ---
+            if rest:
+                ctk.CTkLabel(sf, text="ІНШІ УЧАСНИКИ", font=F(12, True), text_color=MUTED).pack(pady=(0, 8))
+                lw = min(820, content_w)
+                lst = ctk.CTkFrame(sf, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
+                lst.pack(pady=(0, 24))
+                for i, (place, p) in enumerate(rest):
+                    row = ctk.CTkFrame(lst, fg_color="#F4F6F9" if i % 2 == 0 else "transparent", corner_radius=8,
+                                       width=lw - 24, height=52)
+                    row.pack(padx=12, pady=(12 if i == 0 else 2, 12 if i == len(rest) - 1 else 2))
+                    row.grid_propagate(False)
+                    row.grid_columnconfigure(0, minsize=72)
+                    row.grid_columnconfigure(1, weight=1)
+                    row.grid_columnconfigure(2, minsize=72)
+                    row.grid_rowconfigure(0, weight=1)
+                    ctk.CTkLabel(row, text=str(place), width=34, height=34, corner_radius=17, fg_color=SOFT,
+                                 text_color=NAVY, font=F(14, True)).grid(row=0, column=0)
+                    px = self.fit_font_px(p.name, lw - 24 - 150, 22, 13)
+                    ctk.CTkLabel(row, text=p.name, font=F(px, True), text_color=TEXT).grid(row=0, column=1)
+
+        def on_configure(e):
+            if e.widget is win and st["job"] is None:
+                st["job"] = win.after(180, render)
+
+        win.bind("<Configure>", on_configure, add="+")
+        win.after(60, render)
 
     # ------------------------------------------------------------------
     # ЕКСПОРТ CSV
